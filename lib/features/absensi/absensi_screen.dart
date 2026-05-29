@@ -83,6 +83,13 @@ class _AbsensiScreenState extends State<AbsensiScreen> with SingleTickerProvider
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
       );
+
+      // Keamanan GPS: Deteksi Fake GPS / Mock Location
+      if (position.isMocked) {
+        setState(() => _locationError = 'Aktivitas Mencurigakan: Aplikasi Fake GPS terdeteksi.');
+        return;
+      }
+
       setState(() {
         _position = position;
         _locationError = null;
@@ -115,16 +122,62 @@ class _AbsensiScreenState extends State<AbsensiScreen> with SingleTickerProvider
 
     final auth = context.read<AuthProvider>();
     final dp = context.read<DataProvider>();
+    final userId = auth.currentUser!.id;
+
+    // Ambil lokasi jika belum ada
+    if (_position == null) {
+      await _getLocation();
+      if (!mounted) return;
+    }
+
+    if (_position == null || _locationError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_locationError ?? 'Mohon ambil lokasi GPS Anda terlebih dahulu.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+
+    // Pengecekan Cuti Aktif (Time & Policy Fencing dari Habil/Siparjo)
+    final sedangIzin = await dp.sudahIzinHariIni(userId);
+    if (sedangIzin && mounted) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 24),
+              SizedBox(width: 8),
+              Text('Status Cuti/Izin Aktif'),
+            ],
+          ),
+          content: const Text(
+            'Anda terdaftar sedang memiliki Cuti/Izin/Sakit hari ini.\n\nApakah Anda yakin ingin tetap melakukan absensi?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.army500),
+              child: const Text('Tetap Absen'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirm != true) return;
+    }
 
     setState(() => _submitting = true);
 
-    // Get location if not available
-    if (_position == null) {
-      await _getLocation();
-    }
-
     final success = await dp.createAbsensi(
-      userId: auth.currentUser!.id,
+      userId: userId,
       latitude: _position?.latitude,
       longitude: _position?.longitude,
       fotoPath: _foto?.path,

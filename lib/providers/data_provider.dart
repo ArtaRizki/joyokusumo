@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 import '../data/models/absensi_model.dart';
 import '../data/models/perizinan_model.dart';
 import '../data/providers/database_helper.dart';
@@ -40,6 +41,36 @@ class DataProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
+      // Get geofence config and check distance
+      final geofenceLatStr = await _db.getSetting('geofence_lat') ?? '-7.7956';
+      final geofenceLngStr = await _db.getSetting('geofence_lng') ?? '110.3695';
+      final geofenceRadiusStr = await _db.getSetting('geofence_radius') ?? '200';
+
+      final geofenceLat = double.parse(geofenceLatStr);
+      final geofenceLng = double.parse(geofenceLngStr);
+      final geofenceRadius = double.parse(geofenceRadiusStr);
+
+      if (latitude != null && longitude != null) {
+        final distance = Geolocator.distanceBetween(
+          latitude,
+          longitude,
+          geofenceLat,
+          geofenceLng,
+        );
+
+        if (distance > geofenceRadius) {
+          _error = 'Anda berada di luar radius instansi (${distance.toStringAsFixed(0)} meter dari radius ${geofenceRadius.toStringAsFixed(0)} meter).';
+          _isLoading = false;
+          notifyListeners();
+          return false;
+        }
+      } else {
+        _error = 'Gagal mendeteksi koordinat GPS Anda. Mohon aktifkan GPS.';
+        _isLoading = false;
+        notifyListeners();
+        return false;
+      }
+
       final now = DateTime.now();
       final hour = now.hour;
       final minute = now.minute;
@@ -382,6 +413,17 @@ class DataProvider extends ChangeNotifier {
       });
     }
     return chartData;
+  }
+
+  Future<bool> sudahIzinHariIni(int userId) async {
+    final db = await _db.database;
+    final today = DateTime.now().toIso8601String().split('T')[0];
+    final result = await db.query(
+      'perizinans',
+      where: 'user_id = ? AND tanggal = ?',
+      whereArgs: [userId, today],
+    );
+    return result.isNotEmpty;
   }
 
   void clearError() {
